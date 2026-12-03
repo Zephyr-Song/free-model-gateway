@@ -1,0 +1,26 @@
+{
+  "port": 18777,
+  "host": "127.0.0.1",
+  "defaultModel": "combo:free",
+  "combos": {
+    "free": [
+      "nvidia/nemotron-3.5-lightning:free",
+      "kilo-auto/free",
+      "openrouter/free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free"
+    ]
+  },
+  "providers": [
+    {
+      "name": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "models": ["meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free"]
+    },
+    {
+      "name": "ollama",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "enabled": false
+    }
+  ]
+}

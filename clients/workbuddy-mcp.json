@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "free-model-gateway": {
+      "command": "node",
+      "args": ["D:/WorkBuddy/free-model-gateway/bin/fmg.mjs", "mcp"],
+      "env": {}
+    }
+  }
+}

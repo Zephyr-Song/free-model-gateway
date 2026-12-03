@@ -1,0 +1,34 @@
+{
+  "name": "free-model-gateway",
+  "version": "0.1.0",
+  "description": "Zero-dependency local gateway: Kilo AI's public free model pool (+ optional bring-your-own-key providers) exposed as OpenAI Chat, OpenAI Responses and Anthropic Messages APIs, plus an MCP server for WorkBuddy.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "free-model-gateway": "./bin/fmg.mjs"
+  },
+  "main": "./src/server.mjs",
+  "scripts": {
+    "start": "node bin/fmg.mjs serve",
+    "mcp": "node bin/fmg.mjs mcp",
+    "models": "node bin/fmg.mjs models",
+    "test": "node --test"
+  },
+  "keywords": [
+    "openai-compatible",
+    "anthropic-messages",
+    "responses-api",
+    "kilo",
+    "free-models",
+    "mcp",
+    "codex",
+    "workbuddy"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zephyr-Song/free-model-gateway.git"
+  }
+}

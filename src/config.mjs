@@ -1,0 +1,96 @@
+/**
+ * Configuration: defaults < config file < environment.
+ *
+ * Config file: %USERPROFILE%/.free-model-gateway/config.json (override with FMG_CONFIG)
+ *   {
+ *     "port": 18777,
+ *     "apiKey": "...",                  // optional; when set, clients must send it
+ *     "defaultModel": "combo:free",
+ *     "combos": { "free": ["a", "b"] }, // model ids tried in order
+ *     "providers": [                    // optional BYOK lanes, model ids are "name/model"
+ *       { "name": "openrouter", "baseUrl": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY", "models": ["meta-llama/llama-3.3-70b-instruct:free"] },
+ *       { "name": "ollama", "baseUrl": "http://127.0.0.1:11434/v1", "enabled": false }
+ *     ]
+ *   }
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { byokLane } from './lanes/byok.mjs'
+import * as kilo from './lanes/kilo.mjs'
+
+export const DEFAULT_PORT = 18777
+export const DEFAULT_HOST = '127.0.0.1'
+export const DEFAULT_COMBOS = {
+  free: ['nvidia/nemotron-3.5-lightning:free', 'kilo-auto/free', 'openrouter/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'],
+}
+
+export function configPath() {
+  return process.env.FMG_CONFIG ?? path.join(os.homedir(), '.free-model-gateway', 'config.json')
+}
+
+function readConfigFile(file) {
+  try {
+    if (!fs.existsSync(file)) return {}
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`config file ${file} is not valid JSON: ${error.message}`)
+  }
+}
+
+/** Build the runtime config and the lane registry. */
+export function loadConfig() {
+  const file = readConfigFile(configPath())
+  const env = process.env
+  const cfg = {
+    port: Number(env.FMG_PORT ?? file.port ?? DEFAULT_PORT),
+    host: env.FMG_HOST ?? file.host ?? DEFAULT_HOST,
+    apiKey: env.FMG_API_KEY ?? file.apiKey ?? '',
+    defaultModel: env.FMG_DEFAULT_MODEL ?? file.defaultModel ?? 'combo:free',
+    combos: { ...DEFAULT_COMBOS, ...(file.combos ?? {}) },
+    kiloEnabled: (env.FMG_KILO ?? file.kilo ?? '1') !== '0' && (env.FMG_KILO ?? file.kilo ?? '1') !== false,
+    providers: [],
+    verbose: env.FMG_VERBOSE === '1' || file.verbose === true,
+  }
+
+  const lanes = new Map()
+  if (cfg.kiloEnabled) {
+    lanes.set('kilo', { name: 'kilo', listModels: kilo.listModels, chatStream: kilo.chatStream, describe: kilo.describe, applyReasoning: kilo.applyReasoning })
+  }
+  for (const provider of file.providers ?? []) {
+    if (provider.enabled === false || !provider.baseUrl) continue
+    const apiKey = provider.apiKeyEnv ? env[provider.apiKeyEnv] : provider.apiKey
+    const lane = byokLane({ ...provider, apiKey })
+    lanes.set(provider.name, lane)
+    cfg.providers.push({ name: provider.name, baseUrl: provider.baseUrl, hasKey: Boolean(apiKey), models: provider.models ?? [] })
+  }
+  return { cfg, lanes, file }
+}
+
+/**
+ * Resolve a requested model id to an ordered list of { id, lane } candidates.
+ *   "combo:<name>"  → the named chain
+ *   "combo:free" / "free" → default chain
+ *   "<provider>/<model>" → that BYOK lane when `<provider>` is configured
+ *   anything else    → Kilo
+ */
+export async function resolveCandidates(model, { cfg, lanes }) {
+  const id = String(model || cfg.defaultModel)
+  if (id === 'combo:free' || id === 'free') return resolveChain(cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
+  if (id.startsWith('combo:')) {
+    const name = id.slice(6)
+    const chain = cfg.combos[name]
+    if (!chain?.length) throw Object.assign(new Error(`unknown combo "${name}"`), { status: 404, code: 'model_not_found' })
+    return resolveChain(chain, { cfg, lanes })
+  }
+  return resolveChain([id], { cfg, lanes })
+}
+
+function resolveChain(chain, { cfg, lanes }) {
+  return chain.map((candidate) => {
+    const provider = candidate.split('/')[0]
+    if (provider !== candidate && cfg.providers.some((row) => row.name === provider)) return { id: candidate, lane: lanes.get(provider) }
+    if (!lanes.has('kilo')) throw Object.assign(new Error(`model "${candidate}" needs the kilo lane, which is disabled`), { status: 404, code: 'model_not_found' })
+    return { id: candidate, lane: lanes.get('kilo') }
+  })
+}

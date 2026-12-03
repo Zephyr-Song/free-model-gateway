@@ -1,0 +1,21 @@
+# Codex (~/.codex/config.toml) — append, then pick with `codex --profile free-model`
+# or set `model_provider = "free-model"` at the top level.
+#
+# Requires the gateway to be running:  node bin/fmg.mjs serve
+
+[model_providers.free-model]
+name = "Free Model Gateway (Kilo free pool)"
+base_url = "http://127.0.0.1:18777/v1"
+# "chat" is the robust choice: Chat Completions is the gateway's native wire.
+# "responses" also works (the gateway translates), use it if a tool insists on it.
+wire_api = "chat"
+# Codex requires some env var name here even when the gateway needs no key.
+env_key = "FREE_MODEL_GATEWAY_KEY"
+
+[profiles.free-model]
+model_provider = "free-model"
+model = "combo:free"
+model_reasoning_effort = "low"
+# Kilo's free pool may log prompts; keep approval prompts on.
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
