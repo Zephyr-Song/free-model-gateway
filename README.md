@@ -73,21 +73,21 @@ MCP 模式（`node bin/fmg.mjs mcp`）由 MCP 客户端拉起，不需要手动�
 
 ## 接入 Codex
 
-[`clients/codex-config.toml`](clients/codex-config.toml) 可直接追加到 `~/.codex/config.toml`：
+**Codex ≥ 0.171 只接受 `wire_api = "responses"`**（`"chat"` 已被移除，会直接报错拒绝加载），所以网关的 Responses 翻译层是 Codex 接入的必经之路；新版 Codex 还要求 profile 单独放在 `~/.codex/<profile>.config.toml`，不再接受 `config.toml` 里的 `[profiles.*]` 表。两段配置见 [`clients/codex-config.toml`](clients/codex-config.toml)：
 
 ```toml
+# ~/.codex/config.toml
 [model_providers.free-model]
-name = "Free Model Gateway (Kilo free pool)"
 base_url = "http://127.0.0.1:18777/v1"
-wire_api = "chat"            # 或 "responses"，网关两种都支持
-env_key = "FREE_MODEL_GATEWAY_KEY"   # Codex 要求填一个，设任意非空值即可
+wire_api = "responses"
+env_key = "FREE_MODEL_GATEWAY_KEY"     # Codex 要求填一个；设任意非空值即可
 
-[profiles.free-model]
+# ~/.codex/free-model.config.toml
 model_provider = "free-model"
 model = "combo:free"
 ```
 
-然后 `codex --profile free-model`。工具调用（function calling）在两种 wire 下都可用；`reasoning.effort` 会按模型声明的方言下发（`reasoning_effort` 或 `reasoning: { effort }`）。
+然后 `codex --profile free-model`。已在本机 Codex v0.171.0 实测：完整一轮 `codex exec`（含推理与工具事件）正常收尾。`reasoning.effort` 会按模型声明的方言下发（`reasoning_effort` 或 `reasoning: { effort }`）。
 
 ## 接入 WorkBuddy
 

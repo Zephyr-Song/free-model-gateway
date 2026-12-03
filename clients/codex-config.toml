@@ -1,18 +1,24 @@
-# Codex (~/.codex/config.toml) — append, then pick with `codex --profile free-model`
-# or set `model_provider = "free-model"` at the top level.
+# Codex — two files.
+#
+# 1) Append the provider block to ~/.codex/config.toml
+# 2) Save the profile block as ~/.codex/free-model.config.toml  (new-style profile file;
+#    recent Codex builds reject `[profiles.*]` tables inside config.toml)
 #
 # Requires the gateway to be running:  node bin/fmg.mjs serve
+# Usage:  codex --profile free-model
 
+# ---- ~/.codex/config.toml ----
 [model_providers.free-model]
 name = "Free Model Gateway (Kilo free pool)"
 base_url = "http://127.0.0.1:18777/v1"
-# "chat" is the robust choice: Chat Completions is the gateway's native wire.
-# "responses" also works (the gateway translates), use it if a tool insists on it.
-wire_api = "chat"
-# Codex requires some env var name here even when the gateway needs no key.
+# Codex >= 0.171 rejects wire_api = "chat" ("no longer supported"); the gateway
+# translates Responses → Chat Completions itself, so "responses" is the right value.
+wire_api = "responses"
+# Codex requires some env var name here even when the gateway needs no key;
+# export it with any non-empty value (e.g. FREE_MODEL_GATEWAY_KEY=none).
 env_key = "FREE_MODEL_GATEWAY_KEY"
 
-[profiles.free-model]
+# ---- ~/.codex/free-model.config.toml ----
 model_provider = "free-model"
 model = "combo:free"
 model_reasoning_effort = "low"
