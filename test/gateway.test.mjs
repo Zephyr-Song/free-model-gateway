@@ -230,6 +230,20 @@ test('messages: stream emits Anthropic events', async () => {
   assert.equal(events.at(-2).data.delta.stop_reason, 'end_turn')
 })
 
+test('turns with tools use the tool-capable chain; ultra effort is clamped', async () => {
+  const r = await post('/v1/chat/completions', {
+    model: 'gpt-6.2-sol',
+    reasoning_effort: 'ultra',
+    messages: [{ role: 'user', content: 'read the file' }],
+    tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } }],
+  })
+  assert.equal(r.status, 200)
+  assert.equal(received.at(-1).body.model, 'nvidia/nemotron-3-ultra-550b-a55b:free')
+  assert.equal(received.at(-1).body.reasoning_effort, 'high')
+  assert.equal(received.at(-1).body.tools.length, 1)
+  assert.equal(r.json.choices[0].message.tool_calls[0].function.name, 'get_weather')
+})
+
 test('image attachments are routed to a vision-capable free model', async () => {
   const r = await post('/v1/chat/completions', {
     model: 'combo:free',

@@ -26,6 +26,8 @@ function carriesOutput(chunk) {
  */
 export async function runChain({ model, body, onChunk, signal, effort, cfg, lanes }) {
   const { resolveCandidates } = await import('./config.mjs')
+  // Some UIs offer "ultra"; the free pool only understands up to high.
+  if (effort === 'ultra') effort = 'high'
   const candidates = await resolveCandidates(model, { cfg, lanes, body })
   let lastError
   for (const candidate of candidates) {
@@ -44,6 +46,7 @@ export async function runChain({ model, body, onChunk, signal, effort, cfg, lane
     try {
       let meta = null
       try { meta = await candidate.lane.describe(candidate.id) } catch { meta = null }
+      if (!meta && candidate.lane.applyReasoning) meta = { params: ['reasoning_effort', 'tools'] }
       if (effort) {
         // Re-express the caller's effort in the dialect this model declares;
         // a stale copy in the other dialect would be rejected upstream.

@@ -26,6 +26,9 @@ export const DEFAULT_COMBOS = {
   // The default free chain is text-only: sending an image to it answers
   // "multimodal processing is not enabled". This chain starts from a VLM.
   vision: ['nvidia/nemotron-3.5-super-vl:free', 'openrouter/free'],
+  // Codex turns carry a large tool schema; a text model that "says it will
+  // read the file" without emitting tool_calls produces no visible answer.
+  tools: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'scaledown/toolcall:free', 'nvidia/nemotron-3.5-lightning:free'],
 }
 
 function hasImages(body) {
@@ -93,7 +96,10 @@ export function loadConfig() {
 export async function resolveCandidates(model, { cfg, lanes, body } = {}) {
   const id = String(model || cfg.defaultModel)
   if (id === 'combo:free' || id === 'free') {
-    return resolveChain(hasImages(body) && cfg.combos.vision?.length ? cfg.combos.vision : cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
+    const chain = hasImages(body) && cfg.combos.vision?.length ? cfg.combos.vision
+      : Array.isArray(body?.tools) && body.tools.length && cfg.combos.tools?.length ? cfg.combos.tools
+        : cfg.combos.free ?? DEFAULT_COMBOS.free
+    return resolveChain(chain, { cfg, lanes })
   }
   if (id.startsWith('combo:')) {
     const name = id.slice(6)
@@ -101,14 +107,15 @@ export async function resolveCandidates(model, { cfg, lanes, body } = {}) {
     if (!chain?.length) throw Object.assign(new Error(`unknown combo "${name}"`), { status: 404, code: 'model_not_found' })
     return resolveChain(chain, { cfg, lanes })
   }
-  // A pinned text-only model name must not swallow an image attachment.
-  if (hasImages(body) && cfg.combos.vision?.length) return resolveChain(cfg.combos.vision, { cfg, lanes })
   const provider = id.split('/')[0]
   if (provider !== id && cfg.providers.some((row) => row.name === provider)) return resolveChain([id], { cfg, lanes })
-
+  // An explicitly chosen, known model is honored even for tools/images.
   for (const lane of lanes.values()) {
     try { if (await lane.describe(id)) return resolveChain([id], { cfg, lanes }) } catch { /* a lane may be offline */ }
   }
+  // A pinned model name that we do not serve: pick a chain suited to the turn.
+  if (hasImages(body) && cfg.combos.vision?.length) return resolveChain(cfg.combos.vision, { cfg, lanes })
+  if (Array.isArray(body?.tools) && body.tools.length && cfg.combos.tools?.length) return resolveChain(cfg.combos.tools, { cfg, lanes })
   if (cfg.mapUnknownToDefault !== false) {
     if (cfg.verbose) console.error(`[route] model "${id}" is not served by any lane; mapping to combo:free`)
     return resolveChain(cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
