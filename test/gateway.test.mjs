@@ -54,9 +54,11 @@ const mock = http.createServer(async (req, res) => {
     if (thinking && body.model !== 'free/notext:free') send({ choices: [{ index: 0, delta: { reasoning: 'let me ' }, finish_reason: null }] })
     if (thinking && body.model !== 'free/notext:free') send({ choices: [{ index: 0, delta: { reasoning: 'think' }, finish_reason: null }] })
     if (wantsTools) {
-      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '' } }] }, finish_reason: null }] })
-      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '{"city":' } }] }, finish_reason: null }] })
-      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"Suzhou"}' } }] }, finish_reason: null }] })
+      const toolName = body.tools[0].function.name
+      const args = toolName === 'exec' ? '{"input":"cat file.txt"}' : '{"city":"Suzhou"}'
+      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: toolName, arguments: '' } }] }, finish_reason: null }] })
+      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(0, 9) } }] }, finish_reason: null }] })
+      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(9) } }] }, finish_reason: null }] })
       send({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
     } else {
       send({ choices: [{ index: 0, delta: { content: 'Hello' }, finish_reason: null }] })
@@ -241,7 +243,7 @@ test('turns with tools use the tool-capable chain; ultra effort is clamped', asy
   assert.equal(received.at(-1).body.model, 'nvidia/nemotron-3-ultra-550b-a55b:free')
   assert.equal(received.at(-1).body.reasoning_effort, 'high')
   assert.equal(received.at(-1).body.tools.length, 1)
-  assert.equal(r.json.choices[0].message.tool_calls[0].function.name, 'get_weather')
+  assert.equal(r.json.choices[0].message.tool_calls[0].function.name, 'read_file')
 })
 
 test('image attachments are routed to a vision-capable free model', async () => {
@@ -351,4 +353,51 @@ test('protocol helpers reject nothing silently', async () => {
   assert.deepEqual(body, { messages: [{ role: 'user', content: 'x' }], max_tokens: 10 })
   const r = responsesToChat({ input: 'hello', tools: [{ type: 'web_search' }] })
   assert.equal(r.body.tools, undefined, 'non-function tools are dropped, not sent upstream')
+})
+
+test('responses: custom (freeform) tools are translated to functions and back', async () => {
+  const r = await post('/v1/responses', {
+    model: 'free/a:free',
+    input: [
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'read the file' }] },
+      { type: 'custom_tool_call', call_id: 'cst_1', name: 'exec', input: 'ls -la' },
+      { type: 'custom_tool_call_output', call_id: 'cst_1', output: 'file.txt' },
+    ],
+    tools: [{ type: 'custom', name: 'exec', description: 'Run a command' }],
+  })
+  assert.equal(r.status, 200)
+  const sent = received.at(-1).body
+  // custom tool went upstream as a function with an `input` argument
+  assert.equal(sent.tools[0].function.name, 'exec')
+  assert.deepEqual(sent.tools[0].function.parameters.required, ['input'])
+  // past custom_tool_call history became tool messages with an input payload
+  const assistantTurn = sent.messages.find((m) => m.role === 'assistant' && m.tool_calls)
+  assert.equal(assistantTurn.tool_calls[0].function.name, 'exec')
+  assert.deepEqual(JSON.parse(assistantTurn.tool_calls[0].function.arguments), { input: 'ls -la' })
+  assert.deepEqual(sent.messages.at(-1), { role: 'tool', tool_call_id: 'cst_1', content: 'file.txt' })
+  // the reply's function_call came back as a custom_tool_call with freeform input
+  const call = r.json.output.find((item) => item.type === 'custom_tool_call')
+  assert.equal(call.name, 'exec')
+  assert.equal(call.input, 'cat file.txt')
+})
+
+test('responses: stream emits custom_tool_call events for custom tools', async () => {
+  const r = await post('/v1/responses', {
+    model: 'free/b:free',
+    stream: true,
+    input: 'run it',
+    tools: [{ type: 'custom', name: 'exec', description: 'Run a command' }],
+  })
+  const events = sseEvents(r.text).map((e) => ({ ...e, data: JSON.parse(e.data) }))
+  const types = events.map((e) => e.type ?? e.data.type)
+  for (const expected of ['response.custom_tool_call_input.delta', 'response.custom_tool_call_input.done']) {
+    assert.ok(types.includes(expected), `missing ${expected}`)
+  }
+  const doneEvent = events.find((e) => e.data.type === 'response.output_item.done' && e.data.item?.type === 'custom_tool_call')
+  assert.ok(doneEvent, 'a custom_tool_call item must be completed')
+  const doneItem = doneEvent.data.item
+  assert.equal(doneItem.type, 'custom_tool_call')
+  assert.equal(doneItem.input, 'cat file.txt')
+  const envelope = events.at(-1).data.response
+  assert.equal(envelope.output.at(-1).type, 'custom_tool_call')
 })

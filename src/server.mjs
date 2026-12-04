@@ -137,18 +137,18 @@ async function handleChat(req, res, body, ctx) {
 
 async function handleResponses(req, res, body, ctx) {
   const model = body.model || ctx.cfg.defaultModel
-  const { body: chatBody, effort } = responsesToChat(body)
+  const { body: chatBody, effort, customTools } = responsesToChat(body)
   const stream = body.stream === true
   const signal = abortSignalFor(req, res)
   const run = (onChunk) => runChain({ model, body: chatBody, onChunk, signal, effort, cfg: ctx.cfg, lanes: ctx.lanes })
 
   if (!stream) {
     const chat = await collectChat(run)
-    sendJson(res, 200, chatToResponses(chat), { 'x-served-by': chat._servedBy?.lane, 'x-served-model': chat._servedBy?.model })
+    sendJson(res, 200, chatToResponses(chat, { customTools }), { 'x-served-by': chat._servedBy?.lane, 'x-served-model': chat._servedBy?.model })
     return
   }
   const stopHeartbeat = beginStream(res)
-  const encoder = createResponsesStream((event, data) => { if (!res.writableEnded) res.write(sseFrame(event, JSON.stringify(data))) }, { model })
+  const encoder = createResponsesStream((event, data) => { if (!res.writableEnded) res.write(sseFrame(event, JSON.stringify(data))) }, { model, customTools })
   try {
     await run((chunk, meta) => encoder.push(chunk, meta))
     encoder.finish(model)

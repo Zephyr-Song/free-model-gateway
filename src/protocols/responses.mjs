@@ -8,8 +8,15 @@
  */
 import { randomId } from '../assemble.mjs'
 
-/** Responses request → Chat Completions body. Returns { body, effort }. */
+/** Responses request → Chat Completions body. Returns { body, effort, customTools }. */
 export function responsesToChat(req) {
+  // Codex (desktop) registers its exec/apply-patch style tools as Responses
+  // `custom` (freeform) tools. Third-party chat models only understand JSON
+  // schema `function` tools, so we translate custom → function on the way in
+  // and function_call → custom_tool_call on the way out. Without this the
+  // gateway silently drops Codex's core tools and the model imitates tool
+  // calls as literal XML text in its message body.
+  const customTools = new Set()
   const messages = []
   if (typeof req.instructions === 'string' && req.instructions.trim()) messages.push({ role: 'system', content: req.instructions })
   const input = req.input ?? []
@@ -36,12 +43,19 @@ export function responsesToChat(req) {
       case 'function_call':
         pending.push(item)
         continue
-      case 'function_call_output': {
-        flushCalls(pending); pending = []
-        const output = item.output
-        messages.push({ role: 'tool', tool_call_id: item.call_id, content: typeof output === 'string' ? output : JSON.stringify(output ?? '') })
+      case 'custom_tool_call':
+        // Codex replays past custom tool calls as { name, input } freeform
+        // items; upstream saw them as function calls with an `input` arg.
+        pending.push({ call_id: item.call_id, name: item.name, arguments: typeof item.input === 'string' ? JSON.stringify({ input: item.input }) : JSON.stringify(item.input ?? {}) })
         continue
-      }
+      case 'function_call_output':
+        flushCalls(pending); pending = []
+        messages.push({ role: 'tool', tool_call_id: item.call_id, content: typeof item.output === 'string' ? item.output : JSON.stringify(item.output ?? '') })
+        continue
+      case 'custom_tool_call_output':
+        flushCalls(pending); pending = []
+        messages.push({ role: 'tool', tool_call_id: item.call_id, content: typeof item.output === 'string' ? item.output : JSON.stringify(item.output ?? '') })
+        continue
       case 'message': {
         flushCalls(pending); pending = []
         const role = item.role === 'developer' ? 'system' : item.role ?? 'user'
@@ -57,10 +71,22 @@ export function responsesToChat(req) {
 
   const body = { messages }
   if (Array.isArray(req.tools)) {
-    const tools = req.tools.filter((tool) => tool?.type === 'function').map((tool) => ({
-      type: 'function',
-      function: { name: tool.name, description: tool.description ?? '', parameters: tool.parameters ?? { type: 'object', properties: {} } },
-    }))
+    const tools = []
+    for (const tool of req.tools) {
+      if (tool?.type === 'function') {
+        tools.push({ type: 'function', function: { name: tool.name, description: tool.description ?? '', parameters: tool.parameters ?? { type: 'object', properties: {} } } })
+      } else if (tool?.type === 'custom') {
+        customTools.add(tool.name)
+        tools.push({
+          type: 'function',
+          function: {
+            name: tool.name,
+            description: tool.description ?? '',
+            parameters: { type: 'object', properties: { input: { type: 'string', description: 'Freeform command or payload text' } }, required: ['input'] },
+          },
+        })
+      }
+    }
     if (tools.length) body.tools = tools
   }
   if (req.tool_choice != null) {
@@ -76,7 +102,18 @@ export function responsesToChat(req) {
   if (format?.type === 'json_schema') body.response_format = { type: 'json_schema', json_schema: { name: format.name ?? 'response', schema: format.schema ?? {}, strict: Boolean(format.strict) } }
   else if (format?.type === 'json_object') body.response_format = { type: 'json_object' }
   const effort = typeof req.reasoning?.effort === 'string' ? req.reasoning.effort : undefined
-  return { body, effort }
+  return { body, effort, customTools }
+}
+
+/** Extract the freeform `input` payload a custom tool expects from upstream function-call arguments. */
+export function customInputFromArguments(argumentsText) {
+  const raw = typeof argumentsText === 'string' ? argumentsText : JSON.stringify(argumentsText ?? {})
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && typeof parsed.input === 'string') return parsed.input
+    if (typeof parsed === 'string') return parsed
+  } catch { /* not JSON */ }
+  return raw
 }
 
 function contentToChat(content) {
@@ -121,7 +158,7 @@ export function mapUsage(chatUsage) {
  * Streaming encoder: feed normalized chunks, emit Responses SSE events as strings.
  * @param {(event: string, data: object) => void} emit
  */
-export function createResponsesStream(emit, { model }) {
+export function createResponsesStream(emit, { model, customTools } = {}) {
   const id = `resp_${randomId()}`
   const output = []
   let nextIndex = 0
@@ -129,6 +166,7 @@ export function createResponsesStream(emit, { model }) {
   let openMessage = null
   const calls = new Map()
   let seq = 0
+  const isCustom = (name) => customTools?.has?.(name)
 
   const envelope = (status) => responseEnvelope({ id, model, status, output, usage: mapUsage(lastUsage) })
   let lastUsage = null
@@ -160,6 +198,15 @@ export function createResponsesStream(emit, { model }) {
     const call = calls.get(key)
     if (!call || call.closed) return
     call.closed = true
+    if (isCustom(call.name)) {
+      const input = customInputFromArguments(call.arguments)
+      const item = { ...call.item, type: 'custom_tool_call', status: 'completed', input, arguments: undefined }
+      delete item.arguments
+      emit('response.custom_tool_call_input.done', { type: 'response.custom_tool_call_input.done', sequence_number: seq++, item_id: item.id, input })
+      emit('response.output_item.done', { type: 'response.output_item.done', sequence_number: seq++, output_index: call.index, item })
+      output.push(item)
+      return
+    }
     const item = { ...call.item, status: 'completed', arguments: call.arguments }
     emit('response.function_call_arguments.done', { type: 'response.function_call_arguments.done', sequence_number: seq++, item_id: item.id, output_index: call.index, arguments: call.arguments })
     emit('response.output_item.done', { type: 'response.output_item.done', sequence_number: seq++, output_index: call.index, item })
@@ -212,11 +259,23 @@ export function createResponsesStream(emit, { model }) {
           if (slot.index < 0 && slot.name && (slot.id || args)) {
             slot.index = nextIndex++
             slot.item = { id: `fc_${randomId()}`, type: 'function_call', status: 'in_progress', arguments: '', call_id: slot.id || `call_${key}`, name: slot.name }
-            emit('response.output_item.added', { type: 'response.output_item.added', sequence_number: seq++, output_index: slot.index, item: slot.item })
+            if (isCustom(slot.name)) {
+              // Emit the added item already shaped as a custom_tool_call; text
+              // deltas stream through the custom_tool_call_input channel.
+              slot.item = { ...slot.item, type: 'custom_tool_call', arguments: undefined }
+              delete slot.item.arguments
+              emit('response.output_item.added', { type: 'response.output_item.added', sequence_number: seq++, output_index: slot.index, item: { ...slot.item, input: '' } })
+            } else {
+              emit('response.output_item.added', { type: 'response.output_item.added', sequence_number: seq++, output_index: slot.index, item: slot.item })
+            }
           }
           if (slot.index >= 0 && args) {
             slot.arguments += args
-            emit('response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', sequence_number: seq++, item_id: slot.item.id, output_index: slot.index, delta: args })
+            if (isCustom(slot.name)) {
+              emit('response.custom_tool_call_input.delta', { type: 'response.custom_tool_call_input.delta', sequence_number: seq++, item_id: slot.item.id, output_index: slot.index, delta: args })
+            } else {
+              emit('response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', sequence_number: seq++, item_id: slot.item.id, output_index: slot.index, delta: args })
+            }
           } else if (slot.index < 0) slot.arguments += args
         }
       }
@@ -239,11 +298,17 @@ export function createResponsesStream(emit, { model }) {
 }
 
 /** Non-streaming: assemble a Responses object from a finished chat.completion. */
-export function chatToResponses(chat) {
+export function chatToResponses(chat, { customTools } = {}) {
   const output = []
   const message = chat.choices?.[0]?.message ?? {}
   if (message.reasoning_content) output.push({ id: `rs_${randomId()}`, type: 'reasoning', status: 'completed', summary: [{ type: 'summary_text', text: message.reasoning_content }] })
   if (typeof message.content === 'string' && message.content.length) output.push({ id: `msg_${randomId()}`, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: message.content, annotations: [] }] })
-  for (const call of message.tool_calls ?? []) output.push({ id: `fc_${randomId()}`, type: 'function_call', status: 'completed', arguments: call.function?.arguments ?? '{}', call_id: call.id, name: call.function?.name })
+  for (const call of message.tool_calls ?? []) {
+    if (customTools?.has?.(call.function?.name)) {
+      output.push({ id: `fc_${randomId()}`, type: 'custom_tool_call', status: 'completed', call_id: call.id, name: call.function?.name, input: customInputFromArguments(call.function?.arguments) })
+      continue
+    }
+    output.push({ id: `fc_${randomId()}`, type: 'function_call', status: 'completed', arguments: call.function?.arguments ?? '{}', call_id: call.id, name: call.function?.name })
+  }
   return responseEnvelope({ id: `resp_${randomId()}`, model: chat.model, status: 'completed', output, usage: mapUsage(chat.usage) })
 }
