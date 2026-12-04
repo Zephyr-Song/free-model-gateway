@@ -49,6 +49,7 @@ export function loadConfig() {
     defaultModel: env.FMG_DEFAULT_MODEL ?? file.defaultModel ?? 'combo:free',
     combos: { ...DEFAULT_COMBOS, ...(file.combos ?? {}) },
     kiloEnabled: (env.FMG_KILO ?? file.kilo ?? '1') !== '0' && (env.FMG_KILO ?? file.kilo ?? '1') !== false,
+    mapUnknownToDefault: (env.FMG_MAP_UNKNOWN ?? file.mapUnknownToDefault ?? '1') !== '0' && (env.FMG_MAP_UNKNOWN ?? file.mapUnknownToDefault ?? '1') !== false,
     providers: [],
     verbose: env.FMG_VERBOSE === '1' || file.verbose === true,
   }
@@ -72,7 +73,10 @@ export function loadConfig() {
  *   "combo:<name>"  → the named chain
  *   "combo:free" / "free" → default chain
  *   "<provider>/<model>" → that BYOK lane when `<provider>` is configured
- *   anything else    → Kilo
+ *   known free id   → its lane
+ *   unknown id      → the default free chain (Codex desktop's model picker can
+ *                     pin an arbitrary model name; the gateway only serves its
+ *                     own lanes, so remap rather than forward a paid id upstream)
  */
 export async function resolveCandidates(model, { cfg, lanes }) {
   const id = String(model || cfg.defaultModel)
@@ -83,7 +87,17 @@ export async function resolveCandidates(model, { cfg, lanes }) {
     if (!chain?.length) throw Object.assign(new Error(`unknown combo "${name}"`), { status: 404, code: 'model_not_found' })
     return resolveChain(chain, { cfg, lanes })
   }
-  return resolveChain([id], { cfg, lanes })
+  const provider = id.split('/')[0]
+  if (provider !== id && cfg.providers.some((row) => row.name === provider)) return resolveChain([id], { cfg, lanes })
+
+  for (const lane of lanes.values()) {
+    try { if (await lane.describe(id)) return resolveChain([id], { cfg, lanes }) } catch { /* a lane may be offline */ }
+  }
+  if (cfg.mapUnknownToDefault !== false) {
+    if (cfg.verbose) console.error(`[route] model "${id}" is not served by any lane; mapping to combo:free`)
+    return resolveChain(cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
+  }
+  throw Object.assign(new Error(`model "${id}" is not available on any configured lane`), { status: 404, code: 'model_not_found' })
 }
 
 function resolveChain(chain, { cfg, lanes }) {

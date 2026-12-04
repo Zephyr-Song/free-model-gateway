@@ -19,6 +19,9 @@ const mock = http.createServer(async (req, res) => {
       data: [
         { id: 'free/a:free', isFree: true, context_length: 1000, supported_parameters: ['tools', 'reasoning', 'reasoning_effort'], architecture: { input_modality: ['text', 'image'] } },
         { id: 'free/b:free', isFree: true, context_length: 2000, supported_parameters: ['tools', 'reasoning'] },
+        { id: 'free/throttle:free', isFree: true, context_length: 2000, supported_parameters: ['tools'] },
+        { id: 'free/cut:free', isFree: true, context_length: 2000, supported_parameters: ['tools'] },
+        { id: 'free/think-throttle:free', isFree: true, context_length: 2000, supported_parameters: ['tools', 'reasoning'] },
         { id: 'paid/x', isFree: false, context_length: 4096 },
       ],
     }))
@@ -225,6 +228,18 @@ test('messages: stream emits Anthropic events', async () => {
   assert.ok(deltas.some((d) => d.type === 'thinking_delta' && d.thinking))
   assert.ok(deltas.some((d) => d.type === 'text_delta'))
   assert.equal(events.at(-2).data.delta.stop_reason, 'end_turn')
+})
+
+test('unknown model ids are mapped to the default free chain', async () => {
+  // Codex desktop's model picker can pin a paid model name such as gpt-6.2-sol.
+  // The gateway must not forward that id upstream, where it answers "sign in".
+  const r = await post('/v1/chat/completions', { model: 'gpt-6.2-sol', messages: [{ role: 'user', content: 'hi' }] })
+  assert.equal(r.status, 200)
+  const served = received.at(-1).body.model
+  assert.ok(served.endsWith(':free'), `expected a free model id upstream, got ${served}`)
+  const strict = { ...ctx.cfg, mapUnknownToDefault: false }
+  const { resolveCandidates } = await import('../src/config.mjs')
+  await assert.rejects(resolveCandidates('gpt-6.2-sol', { cfg: strict, lanes: ctx.lanes }), /not available on any configured lane/)
 })
 
 test('combo: a link failing before output is replaced invisibly', async () => {
