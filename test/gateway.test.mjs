@@ -230,6 +230,16 @@ test('messages: stream emits Anthropic events', async () => {
   assert.equal(events.at(-2).data.delta.stop_reason, 'end_turn')
 })
 
+test('image attachments are routed to a vision-capable free model', async () => {
+  const r = await post('/v1/chat/completions', {
+    model: 'combo:free',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'describe' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }],
+  })
+  assert.equal(r.status, 200)
+  assert.equal(received.at(-1).body.model, 'nvidia/nemotron-3.5-super-vl:free')
+  assert.equal(r.headers.get('x-served-model'), 'nvidia/nemotron-3.5-super-vl:free')
+})
+
 test('unknown model ids are mapped to the default free chain', async () => {
   // Codex desktop's model picker can pin a paid model name such as gpt-6.2-sol.
   // The gateway must not forward that id upstream, where it answers "sign in".

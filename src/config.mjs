@@ -23,6 +23,18 @@ export const DEFAULT_PORT = 18777
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_COMBOS = {
   free: ['nvidia/nemotron-3.5-lightning:free', 'kilo-auto/free', 'openrouter/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'],
+  // The default free chain is text-only: sending an image to it answers
+  // "multimodal processing is not enabled". This chain starts from a VLM.
+  vision: ['nvidia/nemotron-3.5-super-vl:free', 'openrouter/free'],
+}
+
+function hasImages(body) {
+  for (const message of body?.messages ?? []) {
+    const content = message?.content
+    if (!Array.isArray(content)) continue
+    if (content.some((part) => part?.type === 'image_url' || part?.type === 'input_image')) return true
+  }
+  return false
 }
 
 export function configPath() {
@@ -78,15 +90,19 @@ export function loadConfig() {
  *                     pin an arbitrary model name; the gateway only serves its
  *                     own lanes, so remap rather than forward a paid id upstream)
  */
-export async function resolveCandidates(model, { cfg, lanes }) {
+export async function resolveCandidates(model, { cfg, lanes, body } = {}) {
   const id = String(model || cfg.defaultModel)
-  if (id === 'combo:free' || id === 'free') return resolveChain(cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
+  if (id === 'combo:free' || id === 'free') {
+    return resolveChain(hasImages(body) && cfg.combos.vision?.length ? cfg.combos.vision : cfg.combos.free ?? DEFAULT_COMBOS.free, { cfg, lanes })
+  }
   if (id.startsWith('combo:')) {
     const name = id.slice(6)
     const chain = cfg.combos[name]
     if (!chain?.length) throw Object.assign(new Error(`unknown combo "${name}"`), { status: 404, code: 'model_not_found' })
     return resolveChain(chain, { cfg, lanes })
   }
+  // A pinned text-only model name must not swallow an image attachment.
+  if (hasImages(body) && cfg.combos.vision?.length) return resolveChain(cfg.combos.vision, { cfg, lanes })
   const provider = id.split('/')[0]
   if (provider !== id && cfg.providers.some((row) => row.name === provider)) return resolveChain([id], { cfg, lanes })
 

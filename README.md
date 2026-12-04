@@ -156,6 +156,7 @@ OpenAI SDK：`base_url="http://127.0.0.1:18777/v1", api_key="none"`。
 
 设计上几个与原插件一致、值得知道的点：
 
+- **图片/截图自动走视觉模型。** 默认免费链首位的 `nvidia/nemotron-3.5-lightning:free` 是纯文本模型，收到图片会报 "multimodal processing is not enabled"；请求里出现 `image_url` / `input_image` 时网关自动切到 `combo:vision`（首位 `nvidia/nemotron-3.5-super-vl:free`，实测能正确描述截图），可在配置里改这条链。
 - **未知模型 ID 自动映射到 `combo:free`。** Codex 桌面端的模型选择器可能钉住一个本网关不提供的模型名（例如 `gpt-6.2-sol`），转发给 Kilo 会得到 "You need to sign in to use this model."。网关先查所有车道的模型清单，查不到就走默认免费链，不把未知 ID 转给上游。用 `FMG_MAP_UNKNOWN=0` 或配置 `mapUnknownToDefault: false` 可改为直接返回 404。
 - **永远以流式访问上游**，非流式响应由网关聚合——三条协议共用一条代码路径。
 - **降级只在"未产出正文前"生效。** 思考增量不算正文（"想了一分钟才撞配额墙"正是最该切换的场景）；一旦有正文或工具调用增量落地，之后的失败按正常方式结束本轮，不会重放（避免重复输出或重复执行工具）。

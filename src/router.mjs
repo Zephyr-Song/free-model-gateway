@@ -26,7 +26,7 @@ function carriesOutput(chunk) {
  */
 export async function runChain({ model, body, onChunk, signal, effort, cfg, lanes }) {
   const { resolveCandidates } = await import('./config.mjs')
-  const candidates = await resolveCandidates(model, { cfg, lanes })
+  const candidates = await resolveCandidates(model, { cfg, lanes, body })
   let lastError
   for (const candidate of candidates) {
     if (!candidate.lane) {
