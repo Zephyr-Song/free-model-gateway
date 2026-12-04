@@ -80,7 +80,7 @@ MCP 模式（`node bin/fmg.mjs mcp`）由 MCP 客户端拉起，不需要手动�
 [model_providers.free-model]
 base_url = "http://127.0.0.1:18777/v1"
 wire_api = "responses"
-env_key = "FREE_MODEL_GATEWAY_KEY"     # Codex 要求填一个；设任意非空值即可
+env_key = "USERNAME"               # Codex 要求变量名已设置；Windows 自带 USERNAME，其值作 bearer token，网关无 Key 时不校验
 
 # ~/.codex/free-model.config.toml
 model_provider = "free-model"

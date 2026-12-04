@@ -14,9 +14,11 @@ base_url = "http://127.0.0.1:18777/v1"
 # Codex >= 0.171 rejects wire_api = "chat" ("no longer supported"); the gateway
 # translates Responses → Chat Completions itself, so "responses" is the right value.
 wire_api = "responses"
-# Codex requires some env var name here even when the gateway needs no key;
-# export it with any non-empty value (e.g. FREE_MODEL_GATEWAY_KEY=none).
-env_key = "FREE_MODEL_GATEWAY_KEY"
+# Codex insists env_key names a variable that is actually set ("[env]" in
+# config.toml is ignored by v0.171). USERNAME always exists on Windows; its
+# value becomes the bearer token, which this gateway ignores unless FMG_API_KEY
+# is configured. No manual env var export needed.
+env_key = "USERNAME"
 
 # ---- ~/.codex/free-model.config.toml ----
 model_provider = "free-model"
